@@ -44,6 +44,19 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def derive_storage_paths(self) -> "Settings":
         """Use DATA_DIR as the single deploy-specific storage root by default."""
+        # Existing Render Free services may still have only DATA_DIR=/tmp from
+        # the older profile. Protect that ephemeral demo automatically even
+        # before its environment values are refreshed.
+        ephemeral_demo = self.data_dir.as_posix() == "/tmp" or self.data_dir.as_posix().startswith("/tmp/")
+        if ephemeral_demo:
+            if "app_env" not in self.model_fields_set:
+                self.app_env = "production"
+            if "memory_safety_limit_mb" not in self.model_fields_set:
+                self.memory_safety_limit_mb = 450
+            if "memory_min_available_mb" not in self.model_fields_set:
+                self.memory_min_available_mb = 64
+            if "ocr_init_reserve_mb" not in self.model_fields_set:
+                self.ocr_init_reserve_mb = 420
         self.upload_dir = self.upload_dir or self.data_dir / "uploads"
         self.job_dir = self.job_dir or self.data_dir / "jobs"
         self.export_dir = self.export_dir or self.data_dir / "exports"

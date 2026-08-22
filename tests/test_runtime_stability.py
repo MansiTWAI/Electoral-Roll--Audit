@@ -13,11 +13,20 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
+from app.config import Settings
 from app.main import app
 from app.models import Job, JobStatus
 from app.services import ocr_service, processing_service, worker
 from app.services.pdf_service import render_page_images
 from app.services.runtime_monitor import ResourceLimitError
+
+
+def test_tmp_demo_enables_resource_guard_without_manual_env_refresh():
+    settings = Settings(data_dir=Path("/tmp"))
+    assert settings.app_env == "production"
+    assert settings.memory_safety_limit_mb == 450
+    assert settings.memory_min_available_mb == 64
+    assert settings.ocr_init_reserve_mb == 420
 
 
 def test_health_and_diagnostics_do_not_initialize_ocr():
