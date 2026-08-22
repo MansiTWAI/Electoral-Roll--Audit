@@ -1,5 +1,7 @@
 # Electoral Roll Audit
 
+**Live application:** [https://electoral-roll-audit.onrender.com/](https://electoral-roll-audit.onrender.com/)
+
 A local FastAPI application that renders scanned Hindi electoral-roll PDFs, detects and OCRs individual voter cards, requires human review where needed, groups active voters by house and section, validates published roll totals, and exports an auditable Excel workbook.
 
 The application never infers gender from names, spell-corrects names, merges unresolved houses, or silently changes source OCR. Human corrections are revision-logged.
