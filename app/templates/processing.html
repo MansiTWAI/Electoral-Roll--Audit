@@ -17,6 +17,9 @@
   </div>
   <div class="coverage-callout"><div><span>Card-slot coverage</span><strong id="coverage-value">—</strong></div><p id="coverage-detail">Coverage appears as pages are accounted for.</p></div>
   <details class="process-log"><summary>Processing details</summary><div id="process-message" role="status">Waiting for the first update…</div></details>
+  <div id="failure-actions" class="alert alert-danger section-gap" {% if job.status.value != 'failed' %}hidden{% endif %}>
+    <span class="alert-icon" aria-hidden="true">!</span><div><strong>Processing was interrupted</strong><p id="failure-message">{{ job.error_message or 'The worker stopped before processing completed.' }}</p><div class="alert-actions"><button id="retry-job" class="button button-primary button-small" type="button">Retry this PDF</button><a class="button button-quiet button-small" href="/upload">Upload another PDF</a></div></div>
+  </div>
 </section>
 {% endblock %}
 {% block scripts %}<script src="/static/js/processing.js" defer></script>{% endblock %}

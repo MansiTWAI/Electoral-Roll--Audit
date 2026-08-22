@@ -30,9 +30,25 @@
       set('#process-message', `${labels[data.phase] || data.phase || data.status}. Live status refreshes automatically.`);
       paintPhase(data.phase);
       if (['verified', 'completed', 'review_required'].includes(data.status)) { stopped = true; location.assign(`/jobs/${jobId}`); return; }
-      if (data.status === 'failed') stopped = true;
+      if (data.status === 'failed') {
+        stopped = true;
+        document.querySelector('#failure-actions').hidden = false;
+        set('#failure-message', data.error_message || 'The worker stopped before processing completed.');
+      }
     } catch (_) { set('#process-message', 'Connection interrupted. Retrying…'); }
     if (!stopped) setTimeout(poll, 1500);
   }
+  document.querySelector('#retry-job')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true; button.textContent = 'Restarting…';
+    try {
+      const response = await fetch(`/api/jobs/${jobId}/retry`, { method: 'POST' });
+      if (!response.ok) throw new Error((await response.json()).detail || 'Retry could not start');
+      location.reload();
+    } catch (error) {
+      button.disabled = false; button.textContent = 'Retry this PDF';
+      set('#failure-message', error.message);
+    }
+  });
   poll();
 })();
