@@ -53,6 +53,14 @@ def _recognize_page_cards(encoded_cards: list[bytes], language: str, progress_ca
     if not encoded_cards:
         return []
     configured = 1 if ocr_device().startswith("gpu") else get_settings().ocr_workers
+    if configured == 1:
+        # Low-memory deployments should not duplicate the FastAPI process just
+        # to host one OCR worker. Paddle still runs in the background job
+        # thread, while the web process remains available for status polling.
+        results = recognize_card_bytes(encoded_cards, language)
+        if progress_callback:
+            progress_callback(1, 1)
+        return results
     worker_count = min(configured, len(encoded_cards))
     chunks = [encoded_cards[index::worker_count] for index in range(worker_count)]
     future_indexes = {

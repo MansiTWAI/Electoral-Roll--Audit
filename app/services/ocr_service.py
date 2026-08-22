@@ -11,7 +11,7 @@ from app.utils.hindi import normalize_digits
 
 # Keep downloaded OCR models and Paddle state with the local application data.
 # This avoids writing personal data/runtime files into a user-global cache.
-_paddle_home = Path("data/paddle").resolve()
+_paddle_home = Path(os.getenv("PADDLE_HOME", "data/paddle")).resolve()
 _paddle_home.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("PADDLE_HOME", str(_paddle_home))
 os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str(_paddle_home / "paddlex"))

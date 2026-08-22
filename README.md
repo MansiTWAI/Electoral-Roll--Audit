@@ -44,6 +44,10 @@ In Render's **Environment** page, use **Add from .env** and paste the values fro
 service uses `DATA_DIR=/tmp`; this location is writable but ephemeral, so jobs and uploads disappear after a restart
 or redeploy. A paid persistent disk should instead be mounted and selected through `DATA_DIR`.
 
+Render Free has 512 MB RAM and is suitable only for interface/deployment testing. Hindi PaddleOCR can exceed that
+limit on real electoral rolls; use at least a Standard 2 GB instance for reliable PDF processing. The free profile
+uses one OCR worker to avoid duplicating the model process, but it cannot guarantee that every PDF fits in 512 MB.
+
 - Build command: `pip install -r requirements.txt`
 - Start command: `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 

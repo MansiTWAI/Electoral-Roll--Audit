@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-heading"><p class="eyebrow">Live processing</p><h1>Reading the electoral roll</h1><p>{{ job.original_filename }}</p></div>
 <section class="panel processing-panel" data-job-id="{{ job.id }}">
-  <div class="progress-head"><div><span id="phase-label">Preparing PDF</span><strong id="percent">{{ '%.1f'|format(job.progress) }}%</strong></div><div class="progress-track" aria-label="Processing progress"><span id="progress-bar" style="width:{{ job.progress }}%"></span></div></div>
+  <div class="progress-head"><div><span id="phase-label">Preparing PDF</span><strong id="percent">{{ '%.1f'|format(job.progress_percent or 0) }}%</strong></div><div class="progress-track" aria-label="Processing progress"><span id="progress-bar" style="width:{{ job.progress_percent or 0 }}%"></span></div></div>
   <ol class="stepper" aria-label="Processing stages">
     {% for key, label in [('rendering','Render pages'),('detecting','Detect voter cards'),('ocr','Read voter fields'),('validating','Validate coverage')] %}
     <li data-phase="{{ key }}"><span>{{ loop.index }}</span><div><strong>{{ label }}</strong><small>{% if key == 'rendering' %}Build page images{% elif key == 'detecting' %}Count every slot{% elif key == 'ocr' %}Extract Hindi text{% else %}Reconcile totals{% endif %}</small></div></li>
