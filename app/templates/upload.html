@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Upload electoral roll{% endblock %}
+{% block content %}
+<section class="upload-shell">
+  <div class="page-heading centered-heading">
+    <p class="eyebrow">New audit</p>
+    <h1>Digitise an electoral roll</h1>
+    <p>Upload one Hindi electoral-roll PDF. Every detected voter slot remains traceable to its source page and card image.</p>
+  </div>
+  <form id="upload-form" class="panel upload-panel" novalidate>
+    <label id="dropzone" class="dropzone" for="pdf-file">
+      <span class="dropzone-icon" aria-hidden="true">⇧</span>
+      <strong>Drop the PDF here, or browse</strong>
+      <span>PDF only · maximum 250 MB</span>
+      <input required id="pdf-file" type="file" name="file" accept="application/pdf,.pdf">
+    </label>
+    <div id="file-meta" class="file-meta" hidden>
+      <span class="file-kind">PDF</span>
+      <div><strong id="file-name"></strong><span id="file-size"></span></div>
+      <button class="icon-button" type="button" id="clear-file" aria-label="Remove selected file">×</button>
+    </div>
+
+    <fieldset class="mode-picker">
+      <legend>Processing mode</legend>
+      <label class="mode-card selected">
+        <input type="radio" name="mode" value="verified" checked>
+        <span><strong>Verified audit</strong><small>Full validation, anomalies, and source-image review</small></span>
+        <em>Recommended</em>
+      </label>
+      <label class="mode-card">
+        <input type="radio" name="mode" value="fast">
+        <span><strong>Fast extraction</strong><small>Single-pass provisional data for quick inspection</small></span>
+      </label>
+    </fieldset>
+
+    <div id="upload-message" class="alert" hidden role="alert"></div>
+    <button id="upload-submit" class="button button-primary button-large button-full" type="submit" disabled>
+      Start processing
+    </button>
+    <p class="privacy-note">Files are processed locally and are never sent to a third-party service.</p>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/js/upload.js" defer></script>{% endblock %}

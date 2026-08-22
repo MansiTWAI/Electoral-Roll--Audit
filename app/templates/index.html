@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "components/ui.html" import status_badge, empty_state %}
+{% block title %}Audit jobs{% endblock %}
+{% block content %}
+<div class="page-heading heading-actions">
+  <div><p class="eyebrow">Voter List Analyzer</p><h1>Electoral roll audits</h1><p>Process, validate, and export voter lists with a complete page-level audit trail.</p></div>
+  <a class="button button-primary" href="/upload">Upload new PDF</a>
+</div>
+<section class="panel table-panel">
+  <div class="panel-header"><div><h2>Recent jobs</h2><p>{{ jobs|length }} files in this workspace</p></div></div>
+  {% if jobs %}
+  <div class="table-scroll"><table class="data-table">
+    <thead><tr><th>File</th><th>Status</th><th class="number">Pages</th><th class="number">Voters</th><th>Last updated</th><th><span class="sr-only">Open</span></th></tr></thead>
+    <tbody>{% for item in jobs %}<tr>
+      <td><a class="strong-link" href="/jobs/{{ item.id }}">{{ item.original_filename }}</a><small class="cell-subtext">{{ item.id }}</small></td>
+      <td>{{ status_badge(item.status.value) }}</td><td class="number">{{ item.pages_processed }} / {{ item.total_pages or '—' }}</td><td class="number mono">{{ item.voters_extracted }}</td>
+      <td>{{ item.updated_at.strftime('%d %b %Y, %H:%M') if item.updated_at else '—' }}</td><td><a class="button button-quiet button-small" href="/jobs/{{ item.id }}">Open audit</a></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty_state('No audits yet', 'Upload an electoral-roll PDF to create your first accountable extraction.', '/upload', 'Upload PDF') }}{% endif %}
+</section>
+{% endblock %}

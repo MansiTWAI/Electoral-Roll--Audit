@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.pytest_cache/
+data/uploads/*
+data/jobs/*
+data/exports/*
+data/paddle/*
+data/easyocr/*
+data/*.db*
+!data/**/.gitkeep
+tmp/
+*.log

@@ -1,0 +1,35 @@
+[
+  {
+    "page_number": 1,
+    "card_index": 4,
+    "serial_number": "4",
+    "name": "पूनम देवी",
+    "relative_name": "महेश चंद्र",
+    "house_number_normalized": "2",
+    "age": 53,
+    "gender": "F",
+    "epic_number": "JFQ1939040"
+  },
+  {
+    "page_number": 1,
+    "card_index": 5,
+    "serial_number": "5",
+    "name": "रोशन लाल",
+    "relative_name": "माधव राम",
+    "house_number_normalized": "2",
+    "age": 52,
+    "gender": "M",
+    "epic_number": "ULT0972372"
+  },
+  {
+    "page_number": 1,
+    "card_index": 6,
+    "serial_number": "6",
+    "name": "राज कुमार",
+    "relative_name": "पूनम देवी",
+    "house_number_normalized": "2",
+    "age": 24,
+    "gender": "M",
+    "epic_number": "ULT1160126"
+  }
+]

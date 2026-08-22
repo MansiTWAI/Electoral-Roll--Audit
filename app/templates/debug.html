@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% from "components/ui.html" import metric_card, status_badge, empty_state %}
+{% block title %}Coverage · {{job.original_filename}}{% endblock %}{% block content %}
+<div class="page-heading"><p class="eyebrow">Completeness audit</p><h1>Page coverage</h1><p>Every expected card position must have either a parsed voter or a retained OCR-failure record.</p></div>
+<div class="metric-grid compact-metrics">{{metric_card('Overall coverage',coverage.coverage_percent|string+'%',coverage.accounted_slots|string+' / '+coverage.expected_slots|string+' slots','success' if coverage.coverage_percent==100 else 'warning',true)}}{{metric_card('Missing positions',coverage.missing_positions|length,'No silent omissions','danger' if coverage.missing_positions else 'success')}}{{metric_card('OCR-failed slots',coverage.ocr_failed_slots,'Retained for review','warning' if coverage.ocr_failed_slots else 'success')}}{{metric_card('Serial gaps',coverage.missing_serial_candidates|length,'Candidates, never auto-filled','warning' if coverage.missing_serial_candidates else 'success')}}</div>
+<section class="panel"><div class="panel-header"><div><h2>Page map</h2><p>Select any page to inspect its detection overlay and classification.</p></div></div><div class="page-grid">
+  {% for p in pages %}
+  <a class="page-tile {% if selected and selected.page_number==p.page_number %}selected{% endif %} {% if p.coverage_percent<100 %}page-danger{% elif p.ocr_failed_slots %}page-warning{% else %}page-success{% endif %}" href="?page={{p.page_number}}"><span>Page {{p.page_number}}</span><strong>{{p.accounted_slots}} / {{p.expected_slots}}</strong><small>{{p.coverage_percent}}% · {{p.classification|replace('_',' ')}}</small></a>{% else %}{{empty_state('No page diagnostics','Reprocess this legacy job to build a page-level audit trail.')}}{% endfor %}</div></section>
+{% if selected %}<section class="panel page-inspector"><div class="panel-header"><div><h2>Page {{selected.page_number}} inspector</h2><p>{{selected.card_count}} detected cards · {{(selected.classification_confidence*100)|round}}% layout confidence</p></div>{{status_badge(selected.structural_status)}}</div><div class="inspector-grid"><div class="preview-frame">{% if selected.detection_preview_path %}<img src="/jobs/{{job.id}}/pages/{{selected.page_number}}/preview" alt="Numbered card detection for page {{selected.page_number}}">{% else %}<p>Detection preview unavailable.</p>{% endif %}</div><form class="page-override form-stack" data-page="{{selected.page_number}}"><label>Page classification<select name="classification">{% for value in ['voter','summary','cover','map','correction','non_voter','unknown'] %}<option value="{{value}}" {% if selected.classification==value %}selected{% endif %}>{{value|replace('_',' ')}}</option>{% endfor %}</select></label><label>Roll section<select name="section_type">{% for value in ['base','addition','deletion','correction','unknown'] %}<option value="{{value}}" {% if selected.section_type==value %}selected{% endif %}>{{value}}</option>{% endfor %}</select></label><button class="button button-primary">Save override</button><span class="message" role="status"></span></form></div></section>{% endif %}
+<script>
+document.querySelectorAll('.page-override').forEach(form => form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const message = form.querySelector('.message');
+  const body = Object.fromEntries(new FormData(form));
+  const response = await fetch(`/api/jobs/{{job.id}}/pages/${form.dataset.page}`, {method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  const data = await response.json();
+  message.textContent = response.ok ? 'Saved' : (data.detail || 'Could not save');
+}));
+</script>
+{% endblock %}

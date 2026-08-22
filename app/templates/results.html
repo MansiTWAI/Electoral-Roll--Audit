@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "components/ui.html" import metric_card, warning_alert, status_badge %}
+{% block title %}Overview · {{ job.original_filename }}{% endblock %}
+{% block content %}
+<div class="page-heading heading-actions"><div><p class="eyebrow">Audit overview</p><h1>{{ job.original_filename }}</h1><p>Extraction health, reconciliation, and review readiness in one view.</p></div><a class="button button-secondary" href="/jobs/{{job.id}}/coverage">Inspect coverage</a></div>
+{% if job.error_message %}{{ warning_alert('Processing error', job.error_message, 'danger') }}{% endif %}
+{% if coverage.coverage_percent < 100 %}{{ warning_alert('Coverage requires attention', coverage.ocr_failed_slots|string + ' OCR-failed slots are retained in the audit. Inspect every incomplete page before final export.') }}{% endif %}
+<div class="metric-grid">
+  {{ metric_card('Voters extracted', voters|length, counts.M|string + ' पुरुष · ' + counts.F|string + ' महिला', 'neutral', true) }}
+  {{ metric_card('Card-slot coverage', coverage.coverage_percent|string + '%', coverage.accounted_slots|string + ' of ' + coverage.expected_slots|string + ' accounted', 'success' if coverage.coverage_percent == 100 else 'warning') }}
+  {{ metric_card('Households', houses|length, 'English-normalised house groups') }}
+  {{ metric_card('Needs review', job.needs_review_count, anomalies|length|string + ' recorded anomalies', 'warning' if job.needs_review_count else 'success') }}
+  {{ metric_card('Human verified', verified_count|string + ' / ' + voters|length|string, 'Required for final export') }}
+  {{ metric_card('OCR failures', coverage.ocr_failed_slots, 'Slots remain visible, never dropped', 'danger' if coverage.ocr_failed_slots else 'success') }}
+</div>
+<div class="dashboard-grid">
+  <section class="panel">
+    <div class="panel-header"><div><h2>Reconciliation snapshot</h2><p>Published roll total compared with extracted rows</p></div>{{ status_badge('accounted' if job.expected_total is not none and voters|length == job.expected_total else 'pending') }}</div>
+    <div class="reconciliation-rows"><div><span>Published expected total</span><strong>{{ job.expected_total if job.expected_total is not none else 'Not detected' }}</strong></div><div><span>Extracted voter rows</span><strong>{{ voters|length }}</strong></div><div><span>Difference</span><strong>{% if job.expected_total is not none %}{{ voters|length - job.expected_total }}{% else %}—{% endif %}</strong></div></div>
+    <a class="text-link" href="/jobs/{{ job.id }}/reconciliation">Open contract reconciliation →</a>
+  </section>
+  <section class="panel">
+    <div class="panel-header"><div><h2>Next action</h2><p>Complete the audit in the recommended order</p></div></div>
+    <ol class="action-list"><li class="done"><span>1</span><div><strong>Extract every page</strong><small>{{ job.pages_processed }} / {{ job.total_pages }} pages processed</small></div></li><li class="{{'done' if coverage.coverage_percent == 100 else ''}}"><span>2</span><div><strong>Resolve coverage gaps</strong><small>{{ coverage.ocr_failed_slots }} failed slots</small></div></li><li class="{{'done' if job.needs_review_count == 0 else ''}}"><span>3</span><div><strong>Review uncertain records</strong><small>{{ job.needs_review_count }} remaining</small></div></li></ol>
+    <a class="button button-primary button-full" href="/jobs/{{job.id}}/review">Continue review</a>
+  </section>
+</div>
+{% endblock %}
