@@ -6,7 +6,9 @@ from app.config import get_settings
 from app import models  # noqa: F401
 
 config = context.config
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+settings = get_settings()
+settings.ensure_directories()
+config.set_main_option("sqlalchemy.url", settings.database_url)
 if config.config_file_name: fileConfig(config.config_file_name)
 target_metadata = Base.metadata
 

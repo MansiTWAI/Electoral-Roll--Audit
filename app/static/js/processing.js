@@ -28,9 +28,10 @@
       set('#coverage-value', `${Number(data.coverage_percent || 0).toFixed(1)}%`);
       set('#coverage-detail', `${data.accounted_slots || 0} of ${data.expected_slots || 0} detected card slots accounted for · ${data.ocr_failed_slots || 0} OCR failures retained`);
       set('#process-message', `${labels[data.phase] || data.phase || data.status}. Live status refreshes automatically.`);
+      if (data.rss_mb != null) set('#process-message', `${labels[data.phase] || data.phase || data.status}. Memory ${Number(data.rss_mb).toFixed(1)} MB · live status refreshes automatically.`);
       paintPhase(data.phase);
       if (['verified', 'completed', 'review_required'].includes(data.status)) { stopped = true; location.assign(`/jobs/${jobId}`); return; }
-      if (data.status === 'failed') {
+      if (['failed', 'failed_resource_limit'].includes(data.status)) {
         stopped = true;
         document.querySelector('#failure-actions').hidden = false;
         set('#failure-message', data.error_message || 'The worker stopped before processing completed.');

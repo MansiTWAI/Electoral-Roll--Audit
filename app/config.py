@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     reuse_layout: bool = True
     mask_photos: bool = True
     save_debug_images: bool = False
+    save_intermediate_images: bool = False
+    max_concurrent_ocr_jobs: int = 1
+    memory_safety_limit_mb: int = 0
+    memory_min_available_mb: int = 0
+    ocr_init_reserve_mb: int = 0
+    ocr_provider: str = "paddleocr"
+    app_env: str = "development"
+    diagnostics_token: str | None = None
+    stale_job_seconds: int = 180
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @model_validator(mode="after")

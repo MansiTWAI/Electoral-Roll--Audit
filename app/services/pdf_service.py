@@ -37,4 +37,7 @@ def render_page_images(path: Path, dpi: int = 216):
                 image = cv2.cvtColor(array, cv2.COLOR_RGBA2BGR)
             else:
                 image = cv2.cvtColor(array, cv2.COLOR_RGB2BGR)
+            # The converted BGR array owns its memory. Do not keep MuPDF's
+            # pixmap/sample buffer alive across the generator yield.
+            del array, pixmap
             yield number, image

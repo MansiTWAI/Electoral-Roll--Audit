@@ -7,6 +7,7 @@
   const message = document.querySelector('#upload-message');
   const submit = document.querySelector('#upload-submit');
   const maxBytes = 250 * 1024 * 1024;
+  let submitting = false;
 
   function showMessage(kind, html) {
     message.hidden = false;
@@ -46,7 +47,9 @@
   });
 
   async function upload(force = false) {
+    if (submitting) return;
     if (!validate(input.files[0])) return;
+    submitting = true;
     submit.disabled = true; submit.textContent = force ? 'Scanning again…' : 'Uploading…';
     try {
       const body = new FormData(form);
@@ -58,13 +61,14 @@
         const done = ['verified', 'completed', 'review_required'].includes(data.detail.status);
         const target = done ? data.detail.result_url : data.detail.processing_url;
         showMessage('warning', `<div><strong>This PDF has already been scanned.</strong><p>Open the existing audit, or bypass this check and scan it again.</p><div class="alert-actions"><a class="button button-primary button-small" href="${target}">Open existing audit</a><button class="button button-secondary button-small" type="button" id="scan-again">Scan again anyway</button></div></div>`);
-        document.querySelector('#scan-again').addEventListener('click', () => upload(true));
+        document.querySelector('#scan-again').addEventListener('click', () => { submitting = false; upload(true); }, { once: true });
         return;
       }
       showMessage('danger', `<strong>Upload failed.</strong> ${typeof data.detail === 'string' ? data.detail : 'Please try again.'}`);
     } catch (error) {
       showMessage('danger', `<strong>Upload failed.</strong> ${error.message}`);
     } finally {
+      submitting = false;
       submit.disabled = false; submit.textContent = 'Start processing';
     }
   }

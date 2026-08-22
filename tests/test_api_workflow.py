@@ -134,5 +134,6 @@ def test_duplicate_pdf_force_bypass_creates_a_new_job(tmp_path: Path, monkeypatc
             response = client.post("/api/upload", data={"force": "true"}, files={"file": ("roll.pdf", payload, "application/pdf")})
             assert response.status_code == 202
             assert response.json()["job_id"] != "existing-force"
+            assert response.json()["status"] == "queued"
     finally:
         app.dependency_overrides.clear(); engine.dispose()

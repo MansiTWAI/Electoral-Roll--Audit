@@ -1,6 +1,6 @@
 from pathlib import Path
 from uuid import uuid4
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -14,9 +14,9 @@ from app.services.normalization import normalize_epic, normalize_house_number
 from app.services.normalization import normalize_house_number_detailed
 from app.services.contract_service import compare_contract, validate_contract_values
 from app.services.pdf_service import PDFValidationError, inspect_pdf
-from app.services.processing_service import process_job
-from app.services.worker import submit_job
-from app.services.ocr_service import get_ocr_adapter
+from app.services.worker import is_running, submit_job, worker_diagnostics
+from app.services.ocr_service import get_ocr_adapter, ocr_runtime_metrics
+from app.services.runtime_monitor import log_memory, memory_snapshot
 from app.services.validation import validate_voter
 from app.services.coverage_service import analyze_coverage
 from app.utils.files import remove_job_files, safe_filename
@@ -32,6 +32,7 @@ def voter_json(v: Voter) -> dict:
 @router.post("/upload", status_code=202)
 async def upload(file: UploadFile = File(...), mode: str = Form("verified"), force: bool = Form(False), db: Session = Depends(get_db)):
     settings = get_settings()
+    log_memory("upload_received")
     mode = mode.strip().lower()
     if mode not in {"fast", "verified"}: raise HTTPException(400, "Mode must be fast or verified")
     if file.content_type not in {"application/pdf","application/x-pdf"} or not file.filename.lower().endswith(".pdf"): raise HTTPException(400, "Only PDF files are accepted")
@@ -60,9 +61,12 @@ async def upload(file: UploadFile = File(...), mode: str = Form("verified"), for
             "result_url": f"/jobs/{existing.id}",
             "processing_url": f"/jobs/{existing.id}/processing",
         })
-    job = Job(id=job_id, original_filename=safe_filename(file.filename), stored_pdf_path=str(path), sha256=sha256, total_pages=pages, phase="uploaded", processing_mode=mode); db.add(job); db.commit()
-    submit_job(job_id)
-    return {"job_id": job_id, "status": job.status, "processing_url": f"/jobs/{job_id}/processing"}
+    job = Job(id=job_id, original_filename=safe_filename(file.filename), stored_pdf_path=str(path), sha256=sha256, total_pages=pages, status=JobStatus.queued, phase="queued", processing_mode=mode); db.add(job); db.commit()
+    log_memory("job_created", job_id=job_id)
+    if not submit_job(job_id):
+        job.status = JobStatus.failed; job.phase = "queue_failed"; job.error_message = "Could not enqueue OCR job"; db.commit()
+        raise HTTPException(503, "Could not enqueue OCR job")
+    return {"job_id": job_id, "status": "queued", "processing_url": f"/jobs/{job_id}/processing"}
 
 @router.get("/jobs/{job_id}")
 def job_status(job_id: str, db: Session = Depends(get_db)):
@@ -93,10 +97,30 @@ def job_coverage(job_id: str, db: Session = Depends(get_db)):
 def retry_job(job_id: str, db: Session = Depends(get_db)):
     job = db.get(Job, job_id)
     if not job: raise HTTPException(404, "Job not found")
-    if job.status == JobStatus.processing: raise HTTPException(409, "Job is already processing")
-    job.status = JobStatus.uploaded; job.error_message = None; db.commit()
+    active_statuses = {JobStatus.queued, JobStatus.processing, JobStatus.rendering, JobStatus.detecting, JobStatus.ocr, JobStatus.validating}
+    if job.status in active_statuses or is_running(job_id):
+        raise HTTPException(409, "Job is already queued or processing")
+    job.status = JobStatus.queued; job.phase = "queued"; job.error_message = None; db.commit()
     if not submit_job(job_id): raise HTTPException(409, "Job is already queued or processing")
     return {"job_id": job_id, "status": "queued", "processing_url": f"/jobs/{job_id}/processing"}
+
+
+@router.get("/system/diagnostics")
+def system_diagnostics(x_diagnostics_token: str | None = Header(default=None)):
+    settings = get_settings()
+    if settings.app_env == "production":
+        import secrets
+        if not settings.diagnostics_token or not x_diagnostics_token or not secrets.compare_digest(settings.diagnostics_token, x_diagnostics_token):
+            raise HTTPException(403, "Diagnostics token required")
+    import platform
+    from app import __version__
+    return {
+        **memory_snapshot(),
+        **ocr_runtime_metrics(),
+        **worker_diagnostics(),
+        "python_version": platform.python_version(),
+        "app_version": __version__,
+    }
 
 @router.get("/jobs/{job_id}/voters")
 def voters(job_id: str, q: str | None = None, gender: str | None = None, needs_review: bool | None = None, limit: int = Query(100, le=500), offset: int = 0, db: Session = Depends(get_db)):

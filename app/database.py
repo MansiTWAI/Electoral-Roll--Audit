@@ -44,6 +44,7 @@ def _upgrade_legacy_columns() -> None:
             "sha256": "VARCHAR(64)", "phase": "VARCHAR(40) DEFAULT 'uploaded'",
             "current_page": "INTEGER DEFAULT 0", "progress_percent": "FLOAT DEFAULT 0",
             "processing_mode": "VARCHAR(20) DEFAULT 'verified'", "timing_json": "TEXT DEFAULT '{}'",
+            "last_heartbeat": "DATETIME", "rss_mb": "FLOAT", "peak_rss_mb": "FLOAT",
         },
         "voters": {
             "card_id": "INTEGER", "section_type": "VARCHAR(20) DEFAULT 'base'",

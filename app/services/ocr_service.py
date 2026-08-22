@@ -2,31 +2,43 @@ from dataclasses import asdict, dataclass
 from functools import lru_cache
 import os
 import re
-from pathlib import Path
+from threading import Lock
 from typing import Any, Protocol
 import logging
 import cv2
 import numpy as np
 from app.utils.hindi import normalize_digits
-
-# Keep downloaded OCR models and Paddle state with the local application data.
-# This avoids writing personal data/runtime files into a user-global cache.
-_paddle_home = Path(os.getenv("PADDLE_HOME", "data/paddle")).resolve()
-_paddle_home.mkdir(parents=True, exist_ok=True)
-os.environ.setdefault("PADDLE_HOME", str(_paddle_home))
-os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str(_paddle_home / "paddlex"))
-# PaddlePaddle 3.3 on Windows currently fails on some OCR model attributes in
-# the oneDNN executor. The plain CPU kernels are slower but reliable.
-os.environ.setdefault("PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT", "False")
-os.environ.setdefault("FLAGS_use_mkldnn", "0")
+from app.config import get_settings
+from app.services.runtime_monitor import enforce_memory_limit, log_memory
 
 logger = logging.getLogger(__name__)
 OCR_MODEL_INITIALIZATION_COUNT = 0
+_ocr_engine: Any | None = None
+_ocr_engine_language: str | None = None
+_engine_lock = Lock()
+_ocr_rss_before_mb: float | None = None
+_ocr_rss_after_mb: float | None = None
+
+
+def _configure_paddle_environment() -> None:
+    """Configure and create the Paddle cache only when OCR is requested."""
+    paddle_home = get_settings().data_dir / "paddle"
+    configured = os.getenv("PADDLE_HOME")
+    if configured:
+        from pathlib import Path
+        paddle_home = Path(configured)
+    paddle_home.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("PADDLE_HOME", str(paddle_home.resolve()))
+    os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str((paddle_home / "paddlex").resolve()))
+    os.environ.setdefault("PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT", "False")
+    os.environ.setdefault("FLAGS_use_mkldnn", "0")
 
 
 @lru_cache(maxsize=1)
 def ocr_device() -> str:
-    requested = os.getenv("OCR_DEVICE", "auto").strip().lower()
+    # CPU is deterministic and avoids importing the heavy Paddle runtime before
+    # the memory guard. GPU discovery remains available with OCR_DEVICE=auto.
+    requested = os.getenv("OCR_DEVICE", "cpu").strip().lower()
     if requested != "auto":
         return requested
     try:
@@ -45,37 +57,69 @@ class OCRSegment:
     source: str = "initial"
     retry_attempted: bool = False
 
-@lru_cache(maxsize=1)
 def _engine(language: str) -> Any:
-    global OCR_MODEL_INITIALIZATION_COUNT
-    try:
-        from paddleocr import PaddleOCR
-    except ImportError as exc:
-        raise RuntimeError("PaddleOCR is not installed. Run: pip install paddleocr paddlepaddle") from exc
-    options: dict[str, Any] = {
-        "lang": language,
-        "use_doc_orientation_classify": False,
-        "use_doc_unwarping": False,
-        "use_textline_orientation": False,
-        # The app uses multiple OCR processes. Capping intra-op threads keeps
-        # six workers from oversubscribing a 12-thread desktop CPU.
-        "cpu_threads": max(1, int(os.getenv("OCR_CPU_THREADS", "2"))),
-        "device": ocr_device(),
+    global OCR_MODEL_INITIALIZATION_COUNT, _ocr_engine, _ocr_engine_language, _ocr_rss_before_mb, _ocr_rss_after_mb
+    if _ocr_engine is not None:
+        if language != _ocr_engine_language:
+            raise RuntimeError(f"OCR is already initialized for {_ocr_engine_language}, not {language}")
+        return _ocr_engine
+    with _engine_lock:
+        if _ocr_engine is not None:
+            return _ocr_engine
+        settings = get_settings()
+        if settings.ocr_provider != "paddleocr":
+            raise RuntimeError(f"Unsupported OCR_PROVIDER={settings.ocr_provider!r}")
+        before = enforce_memory_limit("before_ocr_init", reserve_mb=settings.ocr_init_reserve_mb)
+        _configure_paddle_environment()
+        try:
+            from paddleocr import PaddleOCR
+        except ImportError as exc:
+            raise RuntimeError("PaddleOCR is not installed. Run: pip install paddleocr paddlepaddle") from exc
+        options: dict[str, Any] = {
+            "lang": language,
+            "use_doc_orientation_classify": False,
+            "use_doc_unwarping": False,
+            "use_textline_orientation": False,
+            "cpu_threads": max(1, settings.ocr_cpu_threads),
+            "device": ocr_device(),
+        }
+        logger.info("Initializing OCR provider paddleocr options=%s", options)
+        try:
+            engine = PaddleOCR(
+                text_detection_model_name="PP-OCRv5_mobile_det",
+                text_recognition_model_name="devanagari_PP-OCRv5_mobile_rec",
+                **options,
+            )
+        except TypeError:
+            engine = PaddleOCR(**options)
+        _ocr_engine = engine
+        _ocr_engine_language = language
+        OCR_MODEL_INITIALIZATION_COUNT += 1
+        after = log_memory("after_ocr_init")
+        _ocr_rss_before_mb = float(before["rss_mb"])
+        _ocr_rss_after_mb = float(after["rss_mb"])
+        logger.info("OCR provider initialized count=%d rss_increase=%.1fMB", OCR_MODEL_INITIALIZATION_COUNT, _ocr_rss_after_mb - _ocr_rss_before_mb)
+        return engine
+
+
+def ocr_runtime_metrics() -> dict[str, int | bool | str | None]:
+    return {
+        "ocr_loaded": _ocr_engine is not None,
+        "ocr_model_initialization_count": OCR_MODEL_INITIALIZATION_COUNT,
+        "ocr_language": _ocr_engine_language,
+        "ocr_provider": get_settings().ocr_provider,
+        "ocr_model_rss_increase_mb": round(_ocr_rss_after_mb - _ocr_rss_before_mb, 1) if _ocr_rss_before_mb is not None and _ocr_rss_after_mb is not None else None,
     }
-    # PaddleOCR 3.x otherwise selects the much larger server detector, which
-    # is impractically slow for per-card CPU processing on a local desktop.
-    try:
-        engine = PaddleOCR(
-            text_detection_model_name="PP-OCRv5_mobile_det",
-            text_recognition_model_name="devanagari_PP-OCRv5_mobile_rec",
-            **options,
-        )
-    except TypeError:
-        # PaddleOCR 2.x has no named detector argument.
-        engine = PaddleOCR(**options)
-    OCR_MODEL_INITIALIZATION_COUNT += 1
-    logger.info("OCR model initialized once (device=%s, count=%d)", options["device"], OCR_MODEL_INITIALIZATION_COUNT)
-    return engine
+
+
+def _reset_ocr_runtime_for_tests() -> None:
+    global OCR_MODEL_INITIALIZATION_COUNT, _ocr_engine, _ocr_engine_language, _ocr_rss_before_mb, _ocr_rss_after_mb
+    with _engine_lock:
+        _ocr_engine = None
+        _ocr_engine_language = None
+        _ocr_rss_before_mb = None
+        _ocr_rss_after_mb = None
+        OCR_MODEL_INITIALIZATION_COUNT = 0
 
 def _three_channel(image: Any) -> Any:
     """PaddleOCR 3.x detection expects a three-channel image."""
@@ -270,7 +314,12 @@ def recognize_card_bytes(encoded_cards: list[bytes], language: str = "hi") -> li
         if image is None:
             raise RuntimeError("Could not decode in-memory voter card")
         images.append(image)
-    return _recognize_card_images(images, language)
+    enforce_memory_limit("before_ocr_inference")
+    try:
+        return _recognize_card_images(images, language)
+    finally:
+        images.clear()
+        log_memory("after_ocr_inference")
 
 
 def recognize_card_paths(card_paths: list[str], language: str = "hi") -> list[list[OCRSegment]]:

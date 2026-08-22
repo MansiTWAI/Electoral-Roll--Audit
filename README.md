@@ -44,9 +44,10 @@ In Render's **Environment** page, use **Add from .env** and paste the values fro
 service uses `DATA_DIR=/tmp`; this location is writable but ephemeral, so jobs and uploads disappear after a restart
 or redeploy. A paid persistent disk should instead be mounted and selected through `DATA_DIR`.
 
-Render Free has 512 MB RAM and is suitable only for interface/deployment testing. Hindi PaddleOCR can exceed that
-limit on real electoral rolls; use at least a Standard 2 GB instance for reliable PDF processing. The free profile
-uses one OCR worker to avoid duplicating the model process, but it cannot guarantee that every PDF fits in 512 MB.
+Render Free has 512 MB RAM and is suitable only for interface/deployment testing. A measured Windows CPU run with
+PaddleOCR 3.7 / PaddlePaddle 3.3 used 495.5 MB after model initialization and peaked at 705.7 MB for one real
+150-DPI voter page. The Render profile therefore applies a 450 MB hard safety limit and a measured 420 MB model
+reserve: an undersized instance fails the job as `failed_resource_limit` while the web server remains healthy.
 
 - Build command: `pip install -r requirements.txt`
 - Start command: `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
@@ -77,6 +78,7 @@ Copy `.env.example` to `.env`. Important settings include:
 - `MAX_UPLOAD_MB` and `MAX_PDF_PAGES`
 - `WORKER_THREADS` (keep low for CPU OCR)
 - `OCR_LANGUAGE` and `OCR_REVIEW_THRESHOLD`
+- `OCR_DEVICE` (`cpu` by default; set `auto` only when GPU discovery is required)
 - upload, job-artifact, export, and database locations
 
 Only one Python app is required; there is no Redis, Celery, Node build, cloud service, or LLM.
@@ -93,6 +95,9 @@ On Linux/macOS use `/` in tool paths. The suite covers normalization, parsing, c
 
 Useful routes:
 
+- `/health` is a constant-time liveness check and never initializes OCR.
+- `/api/system/diagnostics` reports non-sensitive RSS, queue, runtime, and OCR-load metrics. In production it requires
+  `X-Diagnostics-Token` matching the `DIAGNOSTICS_TOKEN` environment variable.
 - `/api/ocr/health` initializes/checks the configured OCR adapter and returns an actionable error.
 - `/jobs/{job-id}/debug` shows page classifications and numbered detection previews.
 - `/jobs/{job-id}/contract` records the published summary contract.
@@ -111,3 +116,5 @@ Delete removes the selected job's database children and only paths proven to be 
 - Automatic summary-table OCR and supplement classification are conservative. Use contract entry and page overrides when they are not certain.
 - Low-quality, skewed, handwritten, torn, or obscured scans require manual transcription. The software intentionally leaves uncertain or missing fields for review rather than inventing data.
 - The worker is local and bounded, not a durable distributed queue. Restarted work is retryable from persisted input, not resumed mid-card.
+- Run `python tools/memory_benchmark.py --pdf path/to/representative-voter-page.pdf` on the deployed compute class
+  before enabling OCR. The command reports baseline, model delta, inference peak, cleanup RSS, and a 512 MB verdict.

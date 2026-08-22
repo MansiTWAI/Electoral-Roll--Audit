@@ -135,3 +135,30 @@ manually verified manifest is supplied.
 For a reliable sub-three-minute total on this document, use a compatible
 Paddle CUDA GPU or deploy a supported Linux/WSL high-performance inference
 backend and re-run the same ground-truth benchmark before switching defaults.
+
+## Render Free stabilization benchmark (2026-08-23)
+
+The exact low-memory profile was measured on the same real 20-page PDF:
+150 DPI, CPU, one OCR worker, one concurrent job, batch size 1, no debug or
+intermediate images.
+
+- Pages processed: 20/20 (17 voter, 3 non-voter)
+- Expected/accounted slots: 477/477 (100% structural coverage)
+- OCR-failed slots: 0
+- Total time: 968.5142 seconds (48.4257 seconds/PDF page)
+- OCR inference: 937.7128 seconds
+- OCR model initializations: 1
+- Peak process RSS observed through the page heartbeat: at least 991.5 MB
+- Final status: `review_required` (129 records; 27.04%)
+- Process restarts / HTTP 502 during the local run: 0 / 0
+
+The benchmark did not include a complete manually verified ground-truth
+manifest, so it proves structural coverage, not field-level accuracy. No
+claim of 100% OCR accuracy is made.
+
+A separate final one-page memory benchmark measured 80.5 MB baseline, 495.5 MB
+after model load (+415.0 MB), 705.7 MB peak, and 576.6 MB after cleanup.
+The full run's higher peak demonstrates retained native OCR allocator/cache
+memory across pages. Render Free's 512 MB limit is therefore not viable for
+this provider. The minimum observed process requirement is 991.5 MB; normal
+runtime headroom is additional to that measured process peak.

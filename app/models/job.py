@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, Integer, String, Text
+from sqlalchemy import DateTime, Enum, Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -9,6 +9,7 @@ from app.database import Base
 
 class JobStatus(str, enum.Enum):
     uploaded = "uploaded"
+    queued = "queued"
     processing = "processing"
     rendering = "rendering"
     detecting = "detecting"
@@ -18,6 +19,7 @@ class JobStatus(str, enum.Enum):
     completed = "completed"
     verified = "verified"
     failed = "failed"
+    failed_resource_limit = "failed_resource_limit"
 
 
 class Job(Base):
@@ -32,6 +34,9 @@ class Job(Base):
     timing_json: Mapped[str] = mapped_column(Text, default="{}")
     current_page: Mapped[int] = mapped_column(Integer, default=0)
     progress_percent: Mapped[float] = mapped_column(default=0.0)
+    last_heartbeat: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    rss_mb: Mapped[float | None] = mapped_column(Float, nullable=True)
+    peak_rss_mb: Mapped[float | None] = mapped_column(Float, nullable=True)
     total_pages: Mapped[int] = mapped_column(Integer, default=0)
     pages_processed: Mapped[int] = mapped_column(Integer, default=0)
     cards_detected: Mapped[int] = mapped_column(Integer, default=0)

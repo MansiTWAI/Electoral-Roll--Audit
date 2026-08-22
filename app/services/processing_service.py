@@ -1,10 +1,13 @@
 import json
+import gc
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from threading import Lock
 from time import perf_counter
+from datetime import UTC, datetime
 import logging
 import cv2
+import numpy as np
 from sqlalchemy import delete, select
 from app.config import get_settings
 from app.database import SessionLocal
@@ -12,7 +15,8 @@ from app.models import Anomaly, Card, Job, JobStatus, Page, Voter
 from app.services.card_detector import detect_voter_cards, draw_detection_preview, layout_matches
 from app.services.coverage_service import build_anomalies, update_page_coverage
 from app.services.normalization import normalize_voter
-from app.services.ocr_service import ocr_device, recognize_card_bytes, serialize_segments
+from app.services.ocr_service import ocr_device, ocr_runtime_metrics, recognize_card_bytes, serialize_segments
+from app.services.runtime_monitor import ResourceLimitError, enforce_memory_limit, log_memory, memory_snapshot
 from app.services.pdf_service import inspect_pdf, render_page_images
 from app.services.page_classifier import calibration_metadata, classify_page
 from app.services.validation import apply_serial_validation, validate_voter
@@ -54,12 +58,13 @@ def _recognize_page_cards(encoded_cards: list[bytes], language: str, progress_ca
         return []
     configured = 1 if ocr_device().startswith("gpu") else get_settings().ocr_workers
     if configured == 1:
-        # Low-memory deployments should not duplicate the FastAPI process just
-        # to host one OCR worker. Paddle still runs in the background job
-        # thread, while the web process remains available for status polling.
-        results = recognize_card_bytes(encoded_cards, language)
-        if progress_callback:
-            progress_callback(1, 1)
+        batch_size = max(1, get_settings().ocr_batch_size)
+        results = []
+        total = (len(encoded_cards) + batch_size - 1) // batch_size
+        for offset in range(0, len(encoded_cards), batch_size):
+            results.extend(recognize_card_bytes(encoded_cards[offset:offset + batch_size], language))
+            if progress_callback:
+                progress_callback(offset // batch_size + 1, total)
         return results
     worker_count = min(configured, len(encoded_cards))
     chunks = [encoded_cards[index::worker_count] for index in range(worker_count)]
@@ -99,6 +104,14 @@ def _serial_sequence_is_reliable(parsed_cards: list[dict]) -> bool:
         numbers.append(int(raw))
     return bool(numbers) and len(set(numbers)) == len(numbers) and all(right == left + 1 for left, right in zip(numbers, numbers[1:]))
 
+
+def _heartbeat(job: Job, stage: str) -> None:
+    values = memory_snapshot()
+    job.last_heartbeat = datetime.now(UTC).replace(tzinfo=None)
+    job.rss_mb = float(values["rss_mb"])
+    job.peak_rss_mb = max(job.peak_rss_mb or 0.0, float(values["peak_rss_mb"]))
+    logger.info("JOB %s heartbeat stage=%s page=%s/%s rss=%.1fMB", job.id[:8], stage, job.current_page, job.total_pages, job.rss_mb)
+
 def process_job(job_id: str) -> None:
     settings = get_settings()
     total_started = perf_counter()
@@ -109,6 +122,7 @@ def process_job(job_id: str) -> None:
         if not job:
             return
         try:
+            log_memory("job_start", job_id=job_id)
             stage = perf_counter()
             db.execute(delete(Voter).where(Voter.job_id == job_id))
             db.execute(delete(Page).where(Page.job_id == job_id))
@@ -116,12 +130,14 @@ def process_job(job_id: str) -> None:
             job.status = JobStatus.rendering; job.phase = "rendering"
             job.pages_processed = job.cards_detected = job.voters_extracted = job.needs_review_count = 0
             job.error_message = None; job.current_page = 0; job.progress_percent = 0; job.timing_json = "{}"
-            db.commit(); totals["database"] += perf_counter() - stage
+            _heartbeat(job, "job_start"); db.commit(); totals["database"] += perf_counter() - stage
 
             root = settings.job_dir / job_id
             cards_dir = root / "cards"
             cards_dir.mkdir(parents=True, exist_ok=True)
+            enforce_memory_limit("before_pdf_open", job_id=job_id)
             job.total_pages = inspect_pdf(Path(job.stored_pdf_path))
+            log_memory("after_pdf_open", job_id=job_id)
             db.commit()
             layout_template: DocumentTemplate | None = None
             renderer = iter(render_page_images(Path(job.stored_pdf_path), settings.pdf_render_dpi))
@@ -129,9 +145,11 @@ def process_job(job_id: str) -> None:
                 page_stats = {name: 0.0 for name in totals}
                 stage = perf_counter()
                 try:
+                    enforce_memory_limit("before_page_render", job_id=job_id)
                     page_no, image = next(renderer)
                 except StopIteration:
                     break
+                enforce_memory_limit("after_page_render", job_id=job_id)
                 page_stats["pdf_rendering"] = perf_counter() - stage
                 job.status = JobStatus.detecting; job.phase = "detecting"; job.current_page = page_no
 
@@ -183,6 +201,7 @@ def process_job(job_id: str) -> None:
                 job.status = JobStatus.ocr; job.phase = "ocr"
 
                 stage = perf_counter()
+                log_memory("before_preprocessing", job_id=job_id)
                 prepared_cards = []
                 card_records = []
                 encoded_cards: list[bytes] = []
@@ -200,15 +219,19 @@ def process_job(job_id: str) -> None:
                         bbox_json=json.dumps({"x": box.x, "y": box.y, "width": box.width, "height": box.height}),
                         detection_confidence=classification_confidence, structural_status="EXPECTED_SLOT",
                     )
-                    prepared_cards.append((card_index, crop, card_record))
-                    card_records.append(card_record); encoded_cards.append(encoded.tobytes())
+                    encoded_bytes = encoded.tobytes()
+                    prepared_cards.append((card_index, encoded_bytes, card_record))
+                    card_records.append(card_record); encoded_cards.append(encoded_bytes)
+                    del crop, encoded
                 page_stats["page_preprocessing"] = perf_counter() - stage
+                log_memory("after_preprocessing", job_id=job_id)
                 stage = perf_counter(); db.add_all(card_records); db.flush(); page_stats["database"] += perf_counter() - stage
 
                 job.progress_percent = round(100 * ((page_no - 1) + 0.15) / job.total_pages, 2)
                 db.commit()
                 def update_ocr_progress(completed: int, total: int) -> None:
                     job.progress_percent = round(100 * ((page_no - 1) + 0.15 + 0.55 * completed / total) / job.total_pages, 2)
+                    _heartbeat(job, "ocr_inference")
                     db.commit()
 
                 stage = perf_counter()
@@ -218,7 +241,7 @@ def process_job(job_id: str) -> None:
                 parsed_batches = [parse_voter_card(segments) for segments in segment_batches]
                 targeted_retry_records = sum(any(getattr(segment, "retry_attempted", False) for segment in segments) for segments in segment_batches)
                 voters_for_page = []
-                for (card_index, crop, card_record), segments, parsed in zip(prepared_cards, segment_batches, parsed_batches, strict=True):
+                for (card_index, encoded_bytes, card_record), segments, parsed in zip(prepared_cards, segment_batches, parsed_batches, strict=True):
                     if segments:
                         match = re.search(r"\d{1,5}", normalize_digits(segments[0].text))
                         if match and segments[0].confidence >= 0.55:
@@ -239,7 +262,9 @@ def process_job(job_id: str) -> None:
                     if checked["needs_review"] or keep_debug:
                         save_started = perf_counter()
                         target = cards_dir / f"p{page_no:04d}_c{card_index:03d}.jpg"
-                        cv2.imwrite(str(target), crop, [cv2.IMWRITE_JPEG_QUALITY, 94])
+                        review_crop = cv2.imdecode(np.frombuffer(encoded_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+                        cv2.imwrite(str(target), review_crop, [cv2.IMWRITE_JPEG_QUALITY, 94])
+                        del review_crop
                         card_path = str(target); card_record.crop_path = card_path
                         page_stats["image_saving"] += perf_counter() - save_started
                     voter = Voter(
@@ -272,10 +297,15 @@ def process_job(job_id: str) -> None:
                 job.cards_detected += len(voters_for_page); job.voters_extracted += len(voters_for_page)
                 job.needs_review_count += sum(bool(v.needs_review) for v in voters_for_page)
                 job.pages_processed = page_no; job.progress_percent = round(100 * page_no / job.total_pages, 2)
-                db.commit(); page_stats["database"] += perf_counter() - stage
+                _heartbeat(job, "page_result_saved"); db.commit(); page_stats["database"] += perf_counter() - stage
+                log_memory("after_page_result_saved", job_id=job_id)
                 for key, value in page_stats.items(): totals[key] += value
                 page_timings.append({"page": page_no, "cards": len(boxes), "targeted_retry_records": targeted_retry_records, **{key: round(value, 4) for key, value in page_stats.items() if value}})
-                image = None
+                del image, prepared_cards, card_records, encoded_cards, segment_batches, parsed_batches, voters_for_page
+                gc.collect()
+                cleanup = log_memory("after_page_cleanup", job_id=job_id)
+                job.rss_mb = float(cleanup["rss_mb"]); job.peak_rss_mb = max(job.peak_rss_mb or 0.0, float(cleanup["peak_rss_mb"]))
+                job.last_heartbeat = datetime.now(UTC).replace(tzinfo=None); db.commit()
 
             stage = perf_counter()
             voters = list(db.scalars(select(Voter).where(Voter.job_id == job_id).order_by(Voter.page_number, Voter.card_index)))
@@ -300,14 +330,30 @@ def process_job(job_id: str) -> None:
                 "seconds_per_page": round(total_seconds / max(1, job.total_pages), 4),
                 "seconds_per_card": round(total_seconds / max(1, len(voters)), 4),
                 "cards_per_second": round(len(voters) / max(total_seconds, 0.001), 4),
-                "ocr_model_initialization_count": min(1 if ocr_device().startswith("gpu") else settings.ocr_workers, max((entry["cards"] for entry in page_timings), default=0)),
+                "ocr_model_initialization_count": ocr_runtime_metrics()["ocr_model_initialization_count"],
+                "ocr_model_rss_increase_mb": ocr_runtime_metrics()["ocr_model_rss_increase_mb"],
+                "peak_rss_mb": job.peak_rss_mb,
                 "targeted_retry_records": sum(entry.get("targeted_retry_records", 0) for entry in page_timings),
                 "device": ocr_device(), "dpi": settings.pdf_render_dpi, "mode": job.processing_mode, "pages": page_timings,
             })
-            db.commit()
+            _heartbeat(job, "job_completed"); db.commit(); log_memory("job_completed", job_id=job_id)
+        except ResourceLimitError as exc:
+            db.rollback(); job = db.get(Job, job_id)
+            if job:
+                job.status = JobStatus.failed_resource_limit; job.phase = "failed_resource_limit"; job.error_message = str(exc)[:1000]
+                _heartbeat(job, exc.stage)
+                job.timing_json = json.dumps({"stages_seconds": totals, "total_seconds": round(perf_counter() - total_started, 4), "failed": True, "resource_limit": True, "stage": exc.stage})
+                db.commit()
+            logger.exception("JOB %s FAILED_RESOURCE_LIMIT stage=%s", job_id[:8], exc.stage)
+            log_memory("job_failed_resource_limit", job_id=job_id)
         except Exception as exc:
             db.rollback(); job = db.get(Job, job_id)
             if job:
                 job.status = JobStatus.failed; job.phase = "failed"; job.error_message = str(exc)[:1000]
+                _heartbeat(job, "job_failed")
                 job.timing_json = json.dumps({"stages_seconds": totals, "total_seconds": round(perf_counter() - total_started, 4), "failed": True})
                 db.commit()
+            logger.exception("JOB %s failed", job_id[:8])
+            log_memory("job_failed", job_id=job_id)
+        finally:
+            gc.collect()
