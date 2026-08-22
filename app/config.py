@@ -1,15 +1,17 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     app_name: str = "Voter List Analyzer"
-    database_url: str = "sqlite:///./data/voter.db"
-    upload_dir: Path = Path("data/uploads")
-    job_dir: Path = Path("data/jobs")
-    export_dir: Path = Path("data/exports")
+    data_dir: Path = Path("data")
+    database_url: str | None = None
+    upload_dir: Path | None = None
+    job_dir: Path | None = None
+    export_dir: Path | None = None
     # Verified mode keeps source detail for compact EPIC identifiers. Runtime
     # cost is controlled by bounded crops, layout reuse, and worker threading.
     pdf_render_dpi: int = 300
@@ -30,8 +32,17 @@ class Settings(BaseSettings):
     save_debug_images: bool = False
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    @model_validator(mode="after")
+    def derive_storage_paths(self) -> "Settings":
+        """Use DATA_DIR as the single deploy-specific storage root by default."""
+        self.upload_dir = self.upload_dir or self.data_dir / "uploads"
+        self.job_dir = self.job_dir or self.data_dir / "jobs"
+        self.export_dir = self.export_dir or self.data_dir / "exports"
+        self.database_url = self.database_url or f"sqlite:///{self.data_dir / 'voter.db'}"
+        return self
+
     def ensure_directories(self) -> None:
-        for path in (Path("data"), self.upload_dir, self.job_dir, self.export_dir):
+        for path in (self.data_dir, self.upload_dir, self.job_dir, self.export_dir):
             path.mkdir(parents=True, exist_ok=True)
 
 

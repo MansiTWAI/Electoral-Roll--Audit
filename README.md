@@ -36,6 +36,18 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 Open <http://127.0.0.1:8000>. SQLite runs in WAL mode. Startup also applies safe additive upgrades to older local databases; Alembic is the migration path for new installations.
 
+## Render Free deployment
+
+In Render's **Environment** page, use **Add from .env** and paste the values from `.env.render.example`. The free
+service uses `DATA_DIR=/tmp`; this location is writable but ephemeral, so jobs and uploads disappear after a restart
+or redeploy. A paid persistent disk should instead be mounted and selected through `DATA_DIR`.
+
+- Build command: `pip install -r requirements.txt`
+- Start command: `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+
+Directory creation occurs during application startup rather than module import, so Alembic can load the database
+configuration without attempting to initialize upload and export folders.
+
 ## Workflow
 
 1. Upload a valid, unencrypted PDF. Its signature, size, page count, filename, UUID path, and SHA-256 are persisted.
